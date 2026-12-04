@@ -1,3 +1,6 @@
+### Security
+- Removed the `glob` dependency: launch ids for `mergeLaunches` are now read from the `rplaunch-*.tmp` files with the built-in `fs.readdirSync`. This also removes the vulnerable `minimatch` and `brace-expansion` packages.
+- Updated `axios` to 1.22.0 and `follow-redirects` to 1.16.3 to fix high-severity vulnerabilities.
 
 ## [5.6.0] - 2026-09-04
 ### Changed
