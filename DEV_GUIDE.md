@@ -3,6 +3,56 @@
 Internal notes for contributors. This content is intentionally kept out of
 README.md, which is published to package registries.
 
+## Architecture
+
+### Request pipeline
+
+```text
+agent ── RPClient.startLaunch / startTestItem / sendLog / finishTestItem / finishLaunch
+           │  builds the payload (helpers.ts), returns { tempId, promise } at once
+           ▼
+         RestClient (rest.ts): axios instance
+           ├─ OAuth interceptor (oauth.ts), only when config.oauth is set   ← attached first
+           └─ axios-retry: 6 attempts, exponential backoff + jitter         ← attached second
+           ▼
+         HTTPS → ReportPortal API (proxy via proxyHelper.ts)
+```
+
+### `tempId` model
+
+| Call                                 | What happens                                                                                                                            |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `startLaunch(obj)`                   | new `tempId` in `map`; with `obj.id` it joins an existing launch instead of creating one; prints the launch UUID when `launchUuidPrint` |
+| `startTestItem(obj, launch, parent)` | waits for the parent's start promise, then POSTs; retries of the same item chain through `itemRetriesChainMap`                          |
+| `sendLog(tempId, log, file?)`        | JSON log, or multipart (`sendLogWithFile` → `buildMultiPartStream`) when a file is attached                                             |
+| `finishTestItem(tempId, obj)`        | waits for the item's children, then PUTs                                                                                                |
+| `finishLaunch(tempId, obj)`          | waits for every item under the launch to finish, then PUTs                                                                              |
+| `getPromiseFinishAllItems(launch)`   | resolves when everything under the launch has been sent                                                                                 |
+| `mergeLaunches(opts)`                | merges launches recorded in `rplaunch-*.tmp` files (`isLaunchMergeRequired`)                                                            |
+
+### Patterns in the code
+
+- **Promise chains per item.** `map[tempId]` keeps the start / finish promises and children, so callers can fire requests in event order without awaiting.
+- **Side channel for in-test APIs.** `PublicReportingAPI` (`src/publicReportingAPI.ts`) has static methods that `process.emit('rp:<event>', payload)`; agents in the same process listen with `process.on(EVENTS.*)`.
+- **Validation that never throws.** `getClientConfig` (`src/commons/config.ts`) throws `ReportPortalRequiredOptionError` / `ReportPortalValidationError` internally and `console.dir`s them, so a bad config doesn't crash the user's run.
+- **Statistics.** `src/statistics/` sends anonymous usage events; `REPORTPORTAL_CLIENT_JS_NO_ANALYTICS=1` turns them off.
+- **Files.** `src/report-portal-client.ts` (`RPClient`), `src/rest.ts`, `src/oauth.ts`, `src/proxyHelper.ts`, `src/commons/config.ts`, `src/commons/errors.ts`, `src/publicReportingAPI.ts`, `src/constants/` (`EVENTS`, `STATUSES`, `LOG_LEVELS`, `LAUNCH_MODES`, `TEST_ITEM_TYPES`, merge and output types), `src/models/` (public TS types), `src/helpers.ts`, `src/statistics/`, `scripts/generate-resolver-facades.js`.
+
+### Where to look
+
+| Symptom                              | Look here first                                                               |
+| ------------------------------------ | ----------------------------------------------------------------------------- |
+| `401` with a valid key               | `rest.ts` headers, `RPClient` constructor (`Authorization`), `oauth.ts`       |
+| OAuth token never refreshed          | interceptor order in `rest.ts`: `oauthInterceptor.attach` before `axiosRetry` |
+| Timeouts / retry loop too aggressive | `rest.ts` `DEFAULT_RETRY_ATTEMPTS`, `retryCondition`, timeout                 |
+| Missing required option not surfaced | `commons/config.ts` `getClientConfig` catch block                             |
+| `restClientConfig` key ignored       | `rest.ts` `SKIPPED_REST_CONFIG_KEYS`                                          |
+| Multipart log with file fails        | `buildMultiPartStream`, `sendLogWithFile`, `getRequestLogWithFile`            |
+| Launch never finishes                | `getPromiseFinishAllItems`: an item promise never settles                     |
+| Retried item appears as a new item   | `itemRetriesChainMap`, `calculateItemRetriesChainMapKey`                      |
+| Memory grows over long runs          | `cleanMap`, `cleanItemRetriesChain`                                           |
+| Agent can't resolve a subpath import | `package.json#exports` / `typesVersions`, the facade script                   |
+
 ## Subpath facades
 
 `npm run build` compiles to `build/` and then runs `scripts/generate-resolver-facades.js`,
