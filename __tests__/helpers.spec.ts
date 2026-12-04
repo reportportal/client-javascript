@@ -1,6 +1,5 @@
 import os from 'os';
 import fs from 'fs';
-import * as glob from 'glob';
 import * as helpers from '../src/helpers';
 import type { TestItemParameter } from '../src/models/requests';
 import pjson from '../package.json';
@@ -28,12 +27,36 @@ describe('Helpers', () => {
   });
 
   describe('readLaunchesFromFile', () => {
+    const mockDirFiles = (files: string[]) =>
+      jest
+        .spyOn(fs, 'readdirSync')
+        .mockReturnValue(files as unknown as ReturnType<typeof fs.readdirSync>);
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
     it('should return the right ids', () => {
-      jest.spyOn(glob, 'sync').mockReturnValue(['rplaunch-fileOne.tmp', 'rplaunch-fileTwo.tmp']);
+      mockDirFiles(['rplaunch-fileOne.tmp', 'rplaunch-fileTwo.tmp']);
 
       const ids = helpers.readLaunchesFromFile();
 
       expect(ids).toEqual(['fileOne', 'fileTwo']);
+      expect(fs.readdirSync).toHaveBeenCalledWith(process.cwd());
+    });
+
+    it('should ignore files that are not launch files', () => {
+      mockDirFiles([
+        'rplaunch-fileOne.tmp',
+        'rplaunch-fileTwo.tmp.bak',
+        'my-rplaunch-fileThree.tmp',
+        'rplaunch-fileFour.txt',
+        'package.json',
+      ]);
+
+      const ids = helpers.readLaunchesFromFile();
+
+      expect(ids).toEqual(['fileOne']);
     });
   });
 
