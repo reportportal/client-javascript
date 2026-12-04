@@ -1,5 +1,4 @@
 import fs from 'fs';
-import { sync as globSync } from 'glob';
 import os from 'os';
 import RestClient from './rest';
 import { PJSON_NAME, PJSON_VERSION } from './pjson';
@@ -8,9 +7,10 @@ import { Attribute } from './models/common';
 
 const MIN = 3;
 const MAX = 256;
+const LAUNCH_FILE_NAME = /^rplaunch-(.*)\.tmp$/;
 
 const getUUIDFromFileName = (filename: string): string => {
-  const match = filename.match(/rplaunch-(.*)\.tmp/);
+  const match = filename.match(LAUNCH_FILE_NAME);
   return match ? match[1] : '';
 };
 
@@ -35,7 +35,7 @@ export const getServerResult = (
 };
 
 export const readLaunchesFromFile = (): string[] => {
-  const files = globSync('rplaunch-*.tmp');
+  const files = fs.readdirSync(process.cwd()).filter((file) => LAUNCH_FILE_NAME.test(file));
   const ids = files.map(getUUIDFromFileName);
 
   return ids;
